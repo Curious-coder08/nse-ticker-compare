@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSE Ticker Compare</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--line:#30363d;--text:#e6edf3;--muted:#8b949e;--up:#3fb950;--down:#f85149;--accent:#58a6ff}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:16px}
+  h1{font-size:22px;margin:4px 0 2px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:14px}
+  .inputs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .inputs input{flex:1;min-width:110px;background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px 12px;font-size:15px;text-transform:uppercase}
+  button{background:var(--accent);border:0;color:#04101f;font-weight:600;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+  button.ghost{background:var(--card);color:var(--text);border:1px solid var(--line);font-weight:500;padding:6px 12px;font-size:13px}
+  button.ghost.on{border-color:var(--accent);color:var(--accent)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+  .nifty-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline}
+  .nifty-head .big{font-size:26px;font-weight:700}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+  .tile{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .tile .k{color:var(--muted);font-size:12px}
+  .tile .v{font-size:19px;font-weight:700;margin:2px 0}
+  .tile .c{color:var(--muted);font-size:12px}
+  .up{color:var(--up)} .down{color:var(--down)} .muted{color:var(--muted)}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .tabs button{background:var(--card);color:var(--muted);border:1px solid var(--line)}
+  .tabs button.on{color:var(--text);border-color:var(--accent)}
+  .price-head{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline}
+  .price-head .big{font-size:30px;font-weight:700}
+  .ohlc{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted);font-size:13px;margin-top:6px}
+  .ohlc b{color:var(--text);font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:500;font-size:12px}
+  h2{font-size:16px;margin:18px 0 8px}
+  h2:first-child{margin-top:0}
+  .filings{list-style:none;margin:0;padding:0}
+  .filings li{padding:8px 0;border-bottom:1px solid var(--line)}
+  .filings a{color:var(--accent);text-decoration:none}
+  .filings .d{color:var(--muted);font-size:12px}
+  .filings .t{color:var(--muted);font-size:13px}
+  .dcf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+  .dcf-grid label{font-size:12px;color:var(--muted);display:block}
+  .dcf-grid input{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px;margin-top:4px;font-size:14px}
+  canvas{width:100%;height:260px;display:block}
+  .ranges{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+  .legend{font-size:12px;color:var(--muted)}
+  .err{color:var(--down)}
+  footer{color:var(--muted);font-size:12px;margin:18px 0 30px}
+  @media(max-width:560px){.price-head .big{font-size:24px}th,td{padding:6px 4px;font-size:13px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NSE Ticker Compare</h1>
+  <div class="sub">Three NSE tickers, one tab each — live price, performance vs Nifty 50, filings, valuation and an editable DCF. Example tickers shown; type your own.</div>
+
+  <div class="inputs">
+    <input id="t0" value="HDFCBANK" aria-label="Ticker 1">
+    <input id="t1" value="ICICIBANK" aria-label="Ticker 2">
+    <input id="t2" value="RELIANCE" aria-label="Ticker 3">
+    <button id="go">Fetch</button>
+  </div>
+  <div id="status" class="muted"></div>
+  <div id="nifty"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="panel"></div>
+
+  <footer>
+    Sources: NSE MCP servers (live quotes 1–3 minutes delayed; history and valuation), NSE announcements, Screener.in fundamentals.
+    Stock history is adjusted for splits and bonus issues using NSE corporate-action factors; dividends are not reinvested in returns.
+    NSE MCP data is for information and learning, not trading or commercial use. Nothing here is investment advice — DCF outputs are only as good as the assumptions entered.
+  </footer>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const fmt = (n, d=2) => n==null||Number.isNaN(n) ? 'n/a' : Number(n).toLocaleString('en-IN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const inr = n => n==null ? 'n/a' : '₹' + fmt(n);
+const pct = n => n==null||Number.isNaN(n) ? 'n/a' : (n>0?'+':'') + fmt(n) + '%';
+const cls = n => n==null ? 'muted' : (n>=0 ? 'up' : 'down');
+const esc = s => String(s??'').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let DATA = null, active = 0, chartMonths = 12;
+
+function tile(k, v, c){ return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="c">${c||''}</div></div>`; }
+function ord(n){ if(n==null) return ''; const r=Math.round(n), s=['th','st','nd','rd'], v=r%100; return r + (s[(v-20)%10]||s[v]||s[0]); }
+
+function renderNifty(){
+  const n = DATA.nifty, q = n.quote, v = n.valuation, b = n.breadth;
+  if(!q){ $('nifty').innerHTML = '<div class="card err">Nifty data unavailable right now.</div>'; return; }
+  const tiles = [];
+  if(v && v.pe) tiles.push(tile('Price to Earnings (P/E)', fmt(v.pe.current),
+    `${ord(v.pe.percentile)} percentile vs ${esc(v.window_from)} to ${esc(v.window_to)} · median ${fmt(v.pe.median)}`));
+  if(v && v.pb) tiles.push(tile('Price to Book (P/B)', fmt(v.pb.current),
+    `${ord(v.pb.percentile)} percentile vs history · median ${fmt(v.pb.median)}`));
+  if(v && v.div_yield_pct) tiles.push(tile('Dividend yield', fmt(v.div_yield_pct.current)+'%',
+    `${ord(v.div_yield_pct.percentile)} percentile vs history`));
+  if(b) tiles.push(tile('Advance / Decline', fmt(b.ad_ratio),
+    `${fmt(b.advances,0)} advances · ${fmt(b.declines,0)} declines (${esc(b.date)})`));
+  if(n.vix) tiles.push(tile('Volatility Index (India VIX)', fmt(n.vix.last),
+    n.vix.last < 13 ? 'calm' : n.vix.last < 18 ? 'normal' : n.vix.last < 25 ? 'nervous' : 'fearful'));
+  $('nifty').innerHTML = `<div class="card">
+    <div class="nifty-head"><span class="muted">NIFTY 50 live</span>
+      <span class="big">${fmt(q.last)}</span>
+      <span class="${cls(q.change)}">${q.change>0?'+':''}${fmt(q.change)} (${pct(q.percChange)})</span>
+      <span class="muted">Open ${fmt(q.open)} · High ${fmt(q.high)} · Low ${fmt(q.low)} · Previous close ${fmt(q.previousClose)}</span>
+    </div>
+    <div class="tiles">${tiles.join('')}</div></div>`;
+}
+
+function perfTable(t){
+  const rows = t.performance.map(p => {
+    const diff = (p.stock!=null && p.nifty!=null) ? p.stock - p.nifty : null;
+    return `<tr><td>${p.label}<div class="muted" style="font-size:11px">${p.baseDate?('from '+esc(p.baseDate)):''}${p.nifty==null&&p.niftyNote?(' · '+esc(p.niftyNote)):''}</div></td>
+      <td class="${cls(p.stock)}">${pct(p.stock)}</td>
+      <td class="${cls(p.nifty)}">${pct(p.nifty)}</td>
+      <td class="${cls(diff)}">${diff==null?'n/a':(diff>0?'+':'')+fmt(diff)+' pp'}</td></tr>`;
+  }).join('');
+  return `<h2>Price performance vs Nifty 50</h2>
+    <table><tr><th>Period</th><th>${esc(t.symbol)}</th><th>Nifty 50</th><th>Difference</th></tr>${rows}</table>
+    <div class="muted" style="font-size:12px;margin-top:4px">pp = percentage points. Stock returns adjusted for splits/bonus; dividends excluded.</div>`;
+}
+
+function kpiTiles(t){
+  const k = t.kpis, f = t.fundamentals, price = t.price;
+  const niftyPe = DATA.nifty.valuation?.pe?.current, niftyPb = DATA.nifty.valuation?.pb?.current;
+  const tiles = [];
+  if(f && f.pe!=null) tiles.push(tile('Price to Earnings (P/E)', fmt(f.pe),
+    niftyPe ? `${pct((f.pe/niftyPe-1)*100)} vs Nifty ${fmt(niftyPe)}` : 'Screener.in'));
+  if(f && f.pb!=null) tiles.push(tile('Price to Book (P/B)', fmt(f.pb),
+    `Book value ${inr(f.bookValue)}${niftyPb?` · ${pct((f.pb/niftyPb-1)*100)} vs Nifty`:''}`));
+  if(f && f.roe!=null) tiles.push(tile('Return on equity', fmt(f.roe)+'%',
+    f.roce!=null ? `Return on capital employed ${fmt(f.roce)}%` : 'Screener.in'));
+  if(f && f.dividendYield!=null) tiles.push(tile('Dividend yield', fmt(f.dividendYield)+'%',
+    f.marketCapCr!=null ? `Market capitalisation ₹${fmt(f.marketCapCr,0)} crore` : 'Screener.in'));
+  if(k.sma50 && k.sma200 && price) tiles.push(tile('Trend vs day averages',
+    price>k.sma50 && k.sma50>k.sma200 ? 'Uptrend' : price<k.sma50 && k.sma50<k.sma200 ? 'Downtrend' : 'Mixed',
+    `${pct((price/k.sma50-1)*100)} vs 50-day average · ${pct((price/k.sma200-1)*100)} vs 200-day average`));
+  if(k.hi52) tiles.push(tile('52-week range', `${fmt(k.rangePositionPct,0)}% of range`,
+    `High ${inr(k.hi52)} (${pct(k.fromHighPct)} from high) · Low ${inr(k.lo52)}`));
+  const m1 = t.performance.find(p=>p.label==='1 month');
+  if(m1 && m1.stock!=null && m1.nifty!=null) tiles.push(tile('1-month momentum vs Nifty',
+    `${m1.stock-m1.nifty>0?'+':''}${fmt(m1.stock-m1.nifty)} pp`, `${esc(t.symbol)} ${pct(m1.stock)} · Nifty ${pct(m1.nifty)}`));
+  if(k.beta!=null) tiles.push(tile('Risk vs Nifty (12 months)', 'Beta ' + fmt(k.beta),
+    `Correlation ${fmt(k.correlation)} · Volatility ${fmt(k.volatilityPct)}% a year`));
+  if(k.volumeMultiple!=null) tiles.push(tile("Today's volume", fmt(k.volumeMultiple)+'× average',
+    `${fmt(k.volumeToday,0)} shares vs 30-day average ${fmt(k.avgVolume30,0)}`));
+  if(k.lastDividend) tiles.push(tile('Last dividend', esc(k.lastDividend.purpose),
+    `Ex-date ${esc(k.lastDividend.exDate)} · ${k.corporateActionCount} corporate actions on record`));
+  return `<h2>Key indicators</h2><div class="tiles">${tiles.join('') || '<div class="muted">No indicators available.</div>'}</div>
+    ${f?`<div class="muted" style="font-size:12px;margin-top:6px">Fundamentals: <a href="${esc(f.url)}" target="_blank" rel="noopener" style="color:var(--accent)">Screener.in</a>, fetched ${esc((f.fetchedAt||'').slice(0,10))}.</div>`:''}`;
+}
+
+function filingsHtml(t){
+  const items = (t.filings?.items||[]).map(f => `<li>
+    <div class="d">${esc(f.date)}</div>
+    ${f.link?`<a href="${esc(f.link)}" target="_blank" rel="noopener">${esc(f.title)}</a>`:esc(f.title)}
+    ${f.text?`<div class="t">${esc(f.text)}</div>`:''}</li>`).join('');
+  return `<h2>Last 10 filings</h2><div class="muted" style="font-size:12px">${esc(t.filings?.source||'')}</div>
+    <ul class="filings">${items || '<li class="muted">No filings returned.</li>'}</ul>`;
+}
+
+// ---------- DCF ----------
+function dcfHtml(t){
+  const f = t.fundamentals || {};
+  const g5 = f.epsGrowth5y, g10 = f.epsGrowth10y;
+  const d = {
+    eps: f.eps ?? '', bv: f.bookValue ?? '', roe: f.roe ?? '',
+    g1: g5!=null ? Math.min(30,Math.max(0,g5)).toFixed(1) : 10,
+    g2: g10!=null ? Math.min(25,Math.max(0,g10)).toFixed(1) : 8,
+    disc: 12, term: 4, exit: f.pe!=null ? f.pe.toFixed(1) : 20,
+  };
+  const field = (id,label,val,step='0.1') =>
+    `<div><label>${label}<input id="dcf-${id}" type="number" step="${step}" value="${val}"></label></div>`;
+  return `<h2>DCF and reverse DCF <span class="muted" style="font-size:12px">(editable model — your assumptions, not advice)</span></h2>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Earnings-based DCF: earnings per share treated as the cash-flow proxy (no free-cash-flow feed). For banks and financials, weigh the justified Price to Book check below more heavily.
+    ${g5!=null?`Default growth from Screener EPS history: 5-year ${fmt(g5)}% a year${g10!=null?`, 10-year ${fmt(g10)}% a year`:''}.`:''}</div>
+    <div class="dcf-grid">
+      ${field('eps','Base earnings per share (₹)',d.eps)}
+      ${field('bv','Book value per share (₹)',d.bv)}
+      ${field('roe','Return on equity (%)',d.roe)}
+      ${field('g1','Growth, years 1–5 (%)',d.g1)}
+      ${field('g2','Growth, years 6–10 (%)',d.g2)}
+      ${field('disc','Discount rate (%)',d.disc)}
+      ${field('term','Terminal growth (%)',d.term)}
+      ${field('exit','Exit Price to Earnings',d.exit)}
+    </div>
+    <div id="dcf-out" style="margin-top:12px"></div>`;
+}
+function dcfValue(eps,g1,g2,disc,term){
+  let pv=0, e=eps;
+  for(let y=1;y<=10;y++){ e*=1+(y<=5?g1:g2)/100; pv+=e/Math.pow(1+disc/100,y); }
+  if(disc<=term) return null;
+  pv += (e*(1+term/100)/((disc-term)/100))/Math.pow(1+disc/100,10);
+  return pv;
+}
+function runDcf(t){
+  const v = id => parseFloat($('dcf-'+id).value);
+  const [eps,bv,roe,g1,g2,disc,term,exit] = ['eps','bv','roe','g1','g2','disc','term','exit'].map(v);
+  const price = t.price, out = $('dcf-out');
+  if(!(eps>0) || !(disc>0)){ out.innerHTML='<span class="muted">Enter base earnings per share and a discount rate to run the model.</span>'; return; }
+  const intrinsic = dcfValue(eps,g1,g2,disc,term);
+  let e10=eps; for(let y=1;y<=10;y++) e10*=1+(y<=5?g1:g2)/100;
+  let pvEps=0,e=eps; for(let y=1;y<=10;y++){ e*=1+(y<=5?g1:g2)/100; pvEps+=e/Math.pow(1+disc/100,y); }
+  const exitValue = pvEps + (e10*exit)/Math.pow(1+disc/100,10);
+  // reverse DCF: uniform 10y growth that justifies price
+  let implied=null;
+  if(price>0){
+    let lo=-20, hi=60;
+    for(let i=0;i<60;i++){ const mid=(lo+hi)/2, val=dcfValue(eps,mid,mid,disc,term);
+      if(val==null) break; if(val<price) lo=mid; else hi=mid; }
+    implied=(lo+hi)/2;
+  }
+  let justified='';
+  if(bv>0 && roe>term && disc>term){
+    const jpb=(roe-term)/(disc-term), jv=jpb*bv;
+    justified = tile('Justified Price to Book check', fmt(jpb),
+      `(ROE − g) ÷ (discount − g) · implied value ${inr(jv)} (${pct((jv/price-1)*100)} vs price)`);
+  }
+  const sensDisc=[disc-2,disc-1,disc,disc+1,disc+2], sensG=[g1-4,g1-2,g1,g1+2,g1+4];
+  const sens = `<table style="margin-top:10px"><tr><th>Discount \\ Growth 1–5</th>${sensG.map(g=>`<th>${fmt(g,0)}%</th>`).join('')}</tr>`+
+    sensDisc.map(dd=>`<tr><td>${fmt(dd,0)}%</td>${sensG.map(g=>{
+      const val=dcfValue(eps,g,g2,dd,term);
+      return `<td class="${val&&price?(val>=price?'up':'down'):''}">${val?fmt(val,0):'n/a'}</td>`;}).join('')}</tr>`).join('')+'</table>';
+  out.innerHTML = `<div class="tiles">
+    ${tile('Intrinsic value (terminal growth)', inr(intrinsic), price?`${pct((intrinsic/price-1)*100)} vs price ${inr(price)}`:'')}
+    ${tile('Intrinsic value (exit multiple)', inr(exitValue), price?`${pct((exitValue/price-1)*100)} vs price`:'')}
+    ${tile('Reverse DCF — implied growth', implied==null?'n/a':fmt(implied)+'%',
+      'Uniform 10-year EPS growth the current price already assumes, then terminal growth')}
+    ${justified}</div>${sens}
+    <div class="muted" style="font-size:12px">Sensitivity: intrinsic value (₹) by discount rate and years 1–5 growth. Green = above current price.</div>`;
+}
+
+// ---------- chart ----------
+async function drawChart(t){
+  const c = $('chart'); if(!c) return;
+  const r = await fetch(`/api/chart?symbol=${encodeURIComponent(t.symbol)}&months=${chartMonths}`);
+  const data = await r.json();
+  const stock = data.stock||[], idx = data.nifty||[];
+  const dpr = window.devicePixelRatio||1, W = c.clientWidth, H = 260;
+  c.width = W*dpr; c.height = H*dpr;
+  const ctx = c.getContext('2d'); ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,W,H);
+  if(stock.length<2){ ctx.fillStyle='#8b949e'; ctx.fillText('No chart data.',10,20); return; }
+  const pad={l:44,r:10,t:10,b:22};
+  const s0=stock[0].close, i0=idx.length?idx[0].close:null;
+  const sPts=stock.map(p=>({date:p.date,v:p.close/s0*100,raw:p.close}));
+  const iPts=idx.map(p=>({date:p.date,v:p.close/i0*100,raw:p.close}));
+  const all=[...sPts,...iPts].map(p=>p.v);
+  let min=Math.min(...all), max=Math.max(...all); const span=(max-min)||1; min-=span*0.05; max+=span*0.05;
+  const dates=stock.map(p=>p.date), dMin=dates[0], dMax=dates[dates.length-1];
+  const x=d=>pad.l+(new Date(d)-new Date(dMin))/(new Date(dMax)-new Date(dMin)||1)*(W-pad.l-pad.r);
+  const y=v=>pad.t+(max-v)/(max-min)*(H-pad.t-pad.b);
+  ctx.strokeStyle='#30363d'; ctx.fillStyle='#8b949e'; ctx.font='11px sans-serif';
+  for(let i=0;i<=4;i++){ const v=min+(max-min)*i/4, yy=y(v);
+    ctx.beginPath(); ctx.moveTo(pad.l,yy); ctx.lineTo(W-pad.r,yy); ctx.stroke();
+    ctx.fillText(fmt(v,0),6,yy+4); }
+  ctx.fillText(dMin,pad.l,H-6); ctx.fillText(dMax,W-pad.r-62,H-6);
+  const line=(pts,color)=>{ ctx.strokeStyle=color; ctx.lineWidth=2; ctx.beginPath();
+    pts.forEach((p,i)=> i?ctx.lineTo(x(p.date),y(p.v)):ctx.moveTo(x(p.date),y(p.v))); ctx.stroke(); };
+  if(iPts.length>1) line(iPts,'#8b949e');
+  line(sPts,'#58a6ff');
+  $('chart-legend').innerHTML =
+    `<span style="color:#58a6ff">— ${esc(t.symbol)}</span> &nbsp;<span style="color:#8b949e">— Nifty 50</span>
+     &nbsp; rebased to 100 at range start${idx.length&&idx[0].date>stock[0].date?` (Nifty line starts ${esc(idx[0].date)}, where MCP index history begins)`:''}
+     &nbsp;<span id="chart-tip"></span>`;
+  c.onmousemove = c.ontouchmove = ev => {
+    const rect=c.getBoundingClientRect();
+    const cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-rect.left;
+    let best=sPts[0], bd=1e9;
+    for(const p of sPts){ const d=Math.abs(x(p.date)-cx); if(d<bd){bd=d;best=p;} }
+    const tip=$('chart-tip'); if(tip) tip.textContent=` · ${best.date}: ${inr(best.raw)} (${fmt(best.v,1)})`;
+  };
+}
+
+function renderPanel(){
+  const t = DATA.tickers[active];
+  document.querySelectorAll('#tabs button').forEach((b,i)=>b.classList.toggle('on',i===active));
+  if(!t){ $('panel').innerHTML=''; return; }
+  const q=t.quote;
+  const head = q ? `<div class="price-head"><span class="big">${inr(q.lastTradedPrice)}</span>
+      <span class="${cls(q.change)}">${q.change>0?'+':''}${fmt(q.change)} (${pct(q.perChange)})</span>
+      <span class="muted">${esc(t.symbol)} · ${esc(q.series||'EQ')} · ${esc(q.latestTimestamp||'')} · 1–3 min delayed</span></div>
+    <div class="ohlc"><span>Open <b>${fmt(q.openPrice)}</b></span><span>High <b>${fmt(q.highPrice)}</b></span>
+      <span>Low <b>${fmt(q.lowPrice)}</b></span><span>Previous close <b>${fmt(q.preClosePrice)}</b></span>
+      <span>Volume <b>${fmt(q.volume,0)}</b></span><span>Value traded <b>₹${fmt(q.value)} crore</b></span></div>`
+    : `<div class="err">Live quote unavailable for ${esc(t.symbol)} — check the symbol.</div>`;
+  const ranges=[[1,'1 month'],[3,'3 months'],[6,'6 months'],[12,'1 year'],[36,'3 years'],[60,'5 years']];
+  $('panel').innerHTML = `<div class="card">${head}
+    <h2>Price chart vs Nifty 50</h2>
+    <div class="ranges">${ranges.map(([m,l])=>`<button class="ghost ${m===chartMonths?'on':''}" data-months="${m}">${l}</button>`).join('')}</div>
+    <canvas id="chart"></canvas><div class="legend" id="chart-legend"></div>
+    ${perfTable(t)}${kpiTiles(t)}${dcfHtml(t)}${filingsHtml(t)}</div>`;
+  document.querySelectorAll('.ranges button').forEach(b=>b.onclick=()=>{ chartMonths=+b.dataset.months; renderPanel(); });
+  document.querySelectorAll('.dcf-grid input').forEach(inp=>inp.oninput=()=>runDcf(t));
+  runDcf(t);
+  drawChart(t).catch(()=>{ const l=$('chart-legend'); if(l) l.textContent='Chart data unavailable.'; });
+}
+
+async function load(){
+  const symbols=[0,1,2].map(i=>$('t'+i).value.trim().toUpperCase()).filter(Boolean);
+  if(!symbols.length) return;
+  $('status').textContent='Fetching live data from NSE…';
+  $('go').disabled=true;
+  try{
+    const r=await fetch('/api/compare?symbols='+encodeURIComponent(symbols.join(',')));
+    DATA=await r.json();
+    if(DATA.error) throw new Error(DATA.error);
+    active=0;
+    $('tabs').innerHTML=DATA.tickers.map((t,i)=>`<button data-i="${i}">${esc(t.symbol)}</button>`).join('');
+    document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{ active=+b.dataset.i; renderPanel(); });
+    renderNifty(); renderPanel();
+    $('status').textContent='Updated '+new Date(DATA.generatedAt).toLocaleTimeString('en-IN');
+    try{ localStorage.setItem('tickers',symbols.join(',')); }catch{}
+  }catch(e){
+    $('status').innerHTML='<span class="err">Fetch failed: '+esc(e.message)+'</span>';
+  }finally{ $('go').disabled=false; }
+}
+try{
+  const saved=localStorage.getItem('tickers');
+  if(saved) saved.split(',').forEach((s,i)=>{ if($('t'+i)) $('t'+i).value=s; });
+}catch{}
+$('go').onclick=load;
+document.querySelectorAll('.inputs input').forEach(inp=>inp.addEventListener('keydown',e=>{ if(e.key==='Enter') load(); }));
+load();
+</script>
+</body>
+</html>
